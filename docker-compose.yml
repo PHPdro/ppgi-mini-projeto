@@ -1,0 +1,19 @@
+services:
+  neo4j:
+    image: neo4j:5.26-community
+    environment:
+      NEO4J_AUTH: neo4j/senha12345   # senha so para demonstracao local
+    ports: ["127.0.0.1:7474:7474", "127.0.0.1:7687:7687"]
+    healthcheck:
+      test: ["CMD-SHELL", "cypher-shell -u neo4j -p senha12345 'RETURN 1'"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+  app:
+    build: .
+    environment:
+      NEO4J_URI: bolt://neo4j:7687
+    ports: ["127.0.0.1:8000:8000"]
+    depends_on:
+      neo4j:
+        condition: service_healthy

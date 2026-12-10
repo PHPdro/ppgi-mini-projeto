@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Recomendação de Carreira com Grafo de Conhecimento</title>
+<style>/*ESTILO*/</style></head>
+<body>
+<header><div class="header-container">
+  <div class="header-title"><h1>Recomendação de Carreira com Grafo de Conhecimento</h1>
+  <p>Neo4j + regras de inferência em Cypher, convertido da ontologia OWL da Questão 5</p></div>
+  <span class="badge">Knowledge Graph</span>
+</div></header>
+<main>
+  <section class="panel">
+    <h2>Perfil do candidato</h2>
+    <div class="preset-btns" id="presets"></div>
+    <form id="form">
+      <div class="form-group"><label for="nome">Nome</label><input type="text" id="nome" required minlength="2" value="Ana Silva"></div>
+      <div class="form-group"><label>Competências que possui</label><div class="chips-grid" id="competencias"></div></div>
+      <div class="form-group"><label>Áreas de interesse</label><div class="chips-grid" id="interesses"></div></div>
+      <div class="form-group"><label for="modalidade">Modalidade preferida</label><select id="modalidade"></select></div>
+      <div class="form-group"><label for="nivel">Nível atual</label><select id="nivel"></select></div>
+      <div class="form-group"><label for="pretensao">Pretensão salarial mínima (R$)</label><input type="text" id="pretensao" inputmode="numeric" value="10000"></div>
+      <button type="submit" class="btn-submit">Recomendar</button>
+    </form>
+  </section>
+  <section class="panel">
+    <h2>Resultado</h2>
+    <div id="saida"><div class="empty-state">Escolha um exemplo ou preencha o perfil.</div></div>
+    <details style="margin-top:1rem"><summary>Regras do reasoner e consultas Cypher</summary><div class="triples-box" id="regras"></div></details>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const marcados = n => [...document.querySelectorAll(`input[name="${n}"]:checked`)].map(e => e.value);
+let dados;
+function chips(nome, itens) {
+  $(nome).innerHTML = itens.map(i => `<label class="chip-item"><input type="checkbox" name="${nome}" value="${esc(i.id)}"><span>${esc(i.titulo)}</span></label>`).join('');
+}
+function aplicar(k) {
+  const p = dados.presets[k];
+  for (const n of ['competencias','interesses'])
+    document.querySelectorAll(`input[name="${n}"]`).forEach(c => c.checked = p[n].includes(c.value));
+  for (const c of ['nome','modalidade','nivel','pretensao']) $(c).value = p[c];
+}
+async function iniciar() {
+  dados = await (await fetch('/api/opcoes')).json();
+  chips('competencias', dados.competencias); chips('interesses', dados.interesses);
+  $('modalidade').innerHTML = dados.modalidades.map(m => `<option value="${esc(m.id)}">${esc(m.titulo)}</option>`).join('');
+  $('nivel').innerHTML = dados.niveis.map(n => `<option>${n}</option>`).join('');
+  $('presets').innerHTML = Object.keys(dados.presets).map(k => `<button type="button" class="btn-preset" data-k="${k}">${k}</button>`).join('');
+  $('presets').onclick = e => e.target.dataset.k && aplicar(e.target.dataset.k);
+  $('regras').textContent = dados.regras.map(r => `${r.id}  ${r.origem}\n    ${r.cypher}`).join('\n\n') + '\n\n' +
+    Object.entries(dados.consultas).map(([n, q]) => `-- ${n}\n${q}`).join('\n\n');
+  aplicar('Ana');
+}
+$('form').onsubmit = async e => {
+  e.preventDefault();
+  if (!marcados('interesses').length) { alert('Escolha ao menos uma área de interesse.'); return; }
+  const corpo = {nome: $('nome').value, competencias: marcados('competencias'), interesses: marcados('interesses'),
+    modalidade: $('modalidade').value, nivel: $('nivel').value, pretensao: Number($('pretensao').value) || 0};
+  const resp = await fetch('/api/recomendar', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(corpo)});
+  if (!resp.ok) { $('saida').innerHTML = `<div class="empty-state">Erro ${resp.status}</div>`; return; }
+  const r = await resp.json();
+  const tags = l => l.map(x => `<span class="perfil-tag">${esc(x)}</span>`).join('') || '<span class="perfil-tag">nenhum</span>';
+  $('saida').innerHTML = `
+    <p><strong>Perfis classificados pelo reasoner</strong></p><div class="perfil-tags">${tags(r.perfis)}</div>
+    <p><strong>Competências informadas:</strong> ${esc(r.dominadas.join(', ') || '—')}</p>
+    <p style="margin-bottom:1rem"><strong>Deduzidas pelos pré-requisitos:</strong> ${esc(r.deduzidas.join(', ') || '—')}</p>
+    ${r.carreiras.map((c, i) => `<div class="career-card">
+      <div class="career-header"><div class="career-title">${i+1}. ${esc(c.titulo)}</div><span class="career-cat">${c.pontos} pontos</span></div>
+      <div class="perfil-tags">${c.classes.map(x => `<span class="perfil-tag">${x}</span>`).join('')}</div>
+      <div class="career-meta">
+        <div><strong>Salário na base:</strong> R$ ${c.salario}</div><div><strong>Demanda:</strong> ${c.demanda}/10</div>
+        <div><strong>Nível mínimo:</strong> ${c.nivel}</div><div><strong>Modalidades:</strong> ${c.modalidades.join(', ')}</div>
+        <div style="grid-column:span 2"><strong>Você já tem:</strong> ${esc(c.tem.join(', ') || '—')}</div>
+        <div style="grid-column:span 2"><strong>Estudar, nesta ordem:</strong> ${esc(c.trilha.join(' → ') || 'nada')}</div>
+      </div>
+      <div class="justificativa">${Object.entries(c.partes).filter(([,v]) => v).map(([k,v]) => `${k}: ${v > 0 ? '+' : ''}${v}`).join(' · ')}</div>
+    </div>`).join('') || '<div class="empty-state">Nenhuma carreira ligada ao perfil.</div>'}`;
+};
+iniciar();
+</script>
+</body></html>
